@@ -7,6 +7,19 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const jsPath = html.match(/src="(\/assets\/[^\"]+\.js)"/)[1];
 const cssPath = html.match(/href="(\/assets\/[^\"]+\.css)"/)[1];
 let js = fs.readFileSync(path.join(root, jsPath), 'utf8');
+// Settings (progress export/reset, patches and about) must work even without a loaded bank.
+const settingsMarker = 'P.name==="settings"&&C.jsx(_3,';
+const settingsViewStart = js.indexOf(settingsMarker);
+const settingsViewEnd = js.indexOf(',P.name==="review"&&', settingsViewStart);
+if (settingsViewStart < 0 || settingsViewEnd < 0) throw new Error('Website settings route changed.');
+if (!js.includes('P.name==="settings"?C.jsxs')) {
+  const settingsView = js.slice(settingsViewStart + 'P.name==="settings"&&'.length, settingsViewEnd);
+  const errorReturn = 'return m?C.jsxs("div",{className:"app"';
+  if (!js.includes(errorReturn)) throw new Error('Website error boundary changed.');
+  js = js.replace(errorReturn, 'return P.name==="settings"?C.jsxs("div",{className:"app",children:[C.jsx(mo,{}),'
+    + settingsView + ']}):m?C.jsxs("div",{className:"app"');
+}
+
 const start = js.indexOf('function mo(){');
 const end = js.indexOf('const c3=', start);
 if (start < 0 || end < 0) throw new Error('Website footer adapter changed.');

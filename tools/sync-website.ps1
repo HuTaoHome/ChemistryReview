@@ -27,6 +27,13 @@ $fontPaths | ForEach-Object -Parallel {
     }
 } -ThrottleLimit 4
 $index = Invoke-RestMethod "$Site/api/index" -TimeoutSec 40
+if (!$index.cards) {
+    $staticPath = Join-Path $projectRoot '.build/website/api-data.js'
+    Invoke-WebRequest "$Site/api-data.js" -OutFile $staticPath -TimeoutSec 40
+    & node (Join-Path $PSScriptRoot 'static-snapshot.cjs') $staticPath "$webRoot/offline/data.json" $Site
+    if ($LASTEXITCODE -ne 0) { throw 'Static website snapshot failed.' }
+    $fullCards = @((Get-Content "$webRoot/offline/data.json" -Raw | ConvertFrom-Json).cards)
+} else {
 $index.cards | ForEach-Object -Parallel {
     $id = $_.id
     $target = Join-Path $using:cacheRoot "$id.json"
@@ -52,8 +59,10 @@ for ($start=0; $start -lt $index.cards.Count; $start+=25) {
 if ($fullCards.Count -ne $index.cards.Count -or $reviewCards.Count -ne $index.cards.Count) { throw 'Incomplete offline snapshot.' }
 $snapshot = @{ source=$Site; capturedAt=(Get-Date).ToUniversalTime().ToString('o'); index=$index; cards=$fullCards; reviewCards=$reviewCards }
 $snapshot | ConvertTo-Json -Depth 40 -Compress | Set-Content -Encoding utf8 "$webRoot/offline/data.json"
+}
 # Keep the original author attribution and UI. Remove analytics for the bundled app.
 $html = [regex]::Replace($html, '(?s)<!-- Cloudflare Web Analytics -->.*?<!-- End Cloudflare Web Analytics -->', '')
+$html = [regex]::Replace($html, '<script\b[^>]*src="/(?:api-data|api-shim|notice)\.js"[^>]*>\s*</script>', '')
 $html = $html.Replace('<script type="module"', '<script src="/offline/provider.js"></script><script type="module"')
 [IO.File]::WriteAllText("$webRoot/index.html", $html)
 & node (Join-Path $PSScriptRoot 'customize-web.cjs')

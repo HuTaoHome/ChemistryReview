@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '../app/src/main/assets/web');
 const output = path.resolve(__dirname, '../.build/verification');
 fs.mkdirSync(output, { recursive: true });
 const snapshot = JSON.parse(fs.readFileSync(path.join(root, 'offline/data.json'), 'utf8').replace(/^\uFEFF/, ''));
-const { createLocalProvider } = require(path.join(root, 'offline/provider.js'));
+const { createLocalProvider, parseWebsiteData, websiteSnapshot } = require(path.join(root, 'offline/provider.js'));
 const mainPath = fs.readFileSync(path.join(root, 'index.html'), 'utf8').match(/src="(\/assets\/[^\"]+\.js)"/)[1];
 const main = fs.readFileSync(path.join(root, mainPath), 'utf8');
 const normalizeCode = main.slice(main.indexOf('const Qm='), main.indexOf('function jd('));
@@ -39,6 +39,19 @@ const matches = vm.runInNewContext(normalizeCode + ';Zm');
   await assert.rejects(provider.card('missing'));
   assert(matches(' Ｈ₂Ｏ ', 'H2O', []));
   console.log('PASS: all 219 local cards, answers, accepted alternatives, empty answers, and missing IDs.');
+  const staticSource = '/* data */\nwindow.__CRN_API_DATA__ = ' + JSON.stringify({ cards: snapshot.cards, version: 1 }) + ';';
+  const staticSnapshot = websiteSnapshot(parseWebsiteData(staticSource));
+  assert.equal(staticSnapshot.index.cards.length, 219);
+  assert.throws(() => parseWebsiteData(staticSource + 'alert("must never run")'));
+  assert.throws(() => parseWebsiteData('window.__CRN_API_DATA__ = {"cards":[]};'));
+  const legacyResponses = [];
+  const sandbox = { location: { search: '?dataSource=website' }, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    fetch: async url => { legacyResponses.push(url); return { ok: true, status: 200,
+      headers: { get: () => 'application/json' }, json: async () => snapshot.index }; } };
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'offline/provider.js'), 'utf8'), sandbox);
+  assert.equal((await sandbox.ChemData.createProvider({}, matches).index()).cards.length, 219);
+  assert.deepEqual(legacyResponses, ['/api/index']);
+  console.log('PASS: strict static-data parsing and legacy JSON API compatibility.');
   if (process.argv.includes('--unit-only')) return;
 
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -46,14 +59,15 @@ const matches = vm.runInNewContext(normalizeCode + ';Zm');
     const context = await browser.newContext({ viewport: { width: 390, height: 760 }, deviceScaleFactor: 1,
       ...(process.env.CHEM_TEST_PROXY ? { proxy: { server: process.env.CHEM_TEST_PROXY } } : {}) });
     const errors = [], apiRequests = [];
-    let local = true, networkUnavailable = false;
+    let local = true, networkUnavailable = false, releasePending;
     await context.addInitScript(() => { window.NativeFiles = { saveJson: (filename, json) => { window.savedExport = { filename, json }; } }; });
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.hostname !== 'chem-review-hh57.pages.dev') return route.abort();
-      if (url.pathname.startsWith('/api/')) {
+      if (url.pathname.startsWith('/api/') || url.pathname === '/api-data.js') {
         apiRequests.push(url.pathname);
         if (local) throw new Error('Local mode attempted network API: ' + url.pathname);
+        if (networkUnavailable === 'pending') await new Promise(resolve => { releasePending = resolve; });
         if (networkUnavailable) return route.abort();
         try { return await route.fulfill({ response: await route.fetch({ timeout: 25000 }) }); }
         catch { return route.abort(); }
@@ -137,20 +151,42 @@ const matches = vm.runInNewContext(normalizeCode + ';Zm');
     await page.locator('.card-shell').waitFor({ timeout: 30000 });
     await page.getByRole('button', { name: /看答案|显示答案|查看答案|翻看答案/ }).click();
     await page.getByRole('button', { name: '记得', exact: true }).waitFor({ timeout: 30000 });
-    assert(apiRequests.includes('/api/cards'));
-    assert(apiRequests.includes('/api/check'));
+    assert(apiRequests.includes('/api-data.js') || (apiRequests.includes('/api/cards') && apiRequests.includes('/api/check')));
+    await page.getByRole('button', { name: '退出', exact: true }).click();
+    await page.locator('.part-row').nth(2).click();
+    await page.locator('.topic-open').first().click();
+    await page.getByRole('dialog').locator('.knowledge-full').waitFor();
     await page.screenshot({ path: path.join(output, 'website-review.png'), fullPage: true });
     console.log('PASS: live website index/cards/check APIs and progress shared with local mode.');
     networkUnavailable = true;
     await page.goto('https://chem-review-hh57.pages.dev/?dataSource=website');
     await page.getByText('题库没加载出来', { exact: true }).waitFor();
     await page.getByText(/可在顶部切换到本地数据继续复习/).waitFor();
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByText('数据提供：原作者B站 Lnt1c', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '导出进度（JSON）', exact: true }).click();
+    await page.waitForFunction(() => !!window.savedExport);
+    assert.equal(await page.evaluate(() => JSON.parse(window.savedExport.json).history.length), 1);
+    await page.getByRole('button', { name: '主页', exact: true }).click();
+    await page.getByText('题库没加载出来', { exact: true }).waitFor();
     local = true;
     await context.setOffline(true);
     await page.goto('https://chem-review-hh57.pages.dev/?dataSource=local');
     await page.getByRole('heading', { name: '化学复习', exact: true }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('chem-review-v1')), progress);
     console.log('PASS: JSON export, website network failure, explicit local recovery and preserved progress.');
+    local = false;
+    networkUnavailable = 'pending';
+    await context.setOffline(false);
+    await page.goto('https://chem-review-hh57.pages.dev/?dataSource=website');
+    await page.getByText('正在加载题库…', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByText('数据提供：原作者B站 Lnt1c', { exact: true }).waitFor();
+    assert.equal(typeof releasePending, 'function');
+    releasePending();
+    await page.getByRole('button', { name: '主页', exact: true }).click();
+    await page.getByText('题库没加载出来', { exact: true }).waitFor();
+    console.log('PASS: settings is accessible while website loading is pending, as well as after failure.');
     assert.deepEqual(errors, []);
     await context.close();
   } finally { await browser.close(); }

@@ -222,7 +222,7 @@ public class MainActivity extends Activity {
                     if (path != null && !path.contains("..") && (path.startsWith("/assets/") || path.startsWith("/offline/"))) {
                         return asset(path.substring(1));
                     }
-                    if (!useLocal && path != null && path.startsWith("/api/")) return null;
+                    if (!useLocal && path != null && (path.startsWith("/api/") || "/api-data.js".equals(path))) return null;
                 }
                 return unavailable();
             }
