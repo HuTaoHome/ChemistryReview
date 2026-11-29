@@ -14,8 +14,8 @@ android {
         applicationId 'com.chemreview.app'
         minSdk 23
         targetSdk 35
-        versionCode 4
-        versionName '1.0.1'
+        versionCode 5
+        versionName '1.0.2'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

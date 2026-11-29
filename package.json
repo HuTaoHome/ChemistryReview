@@ -1,12 +1,13 @@
 {
   "name": "chemistry-review-checks",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Browser checks for the ChemistryReview Android app",
   "scripts": {
     "check:data": "node tools/verify-web.cjs --unit-only",
     "check:local": "node tools/verify-web.cjs --local-only",
-    "check:web": "node tools/verify-web.cjs"
+    "check:web": "node tools/verify-web.cjs",
+    "check:study": "node tools/verify-study.cjs"
   },
   "devDependencies": {
     "playwright": "1.62.1"
