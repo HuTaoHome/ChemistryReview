@@ -5,6 +5,8 @@
 
 
 
+
+
 /* HuTao branding */
 
 .app{padding-bottom:128px}
@@ -38,3 +40,19 @@
 .knowledge-answers{padding:12px 12px 12px 34px;margin:0;background:var(--accent-soft);border-radius:12px;color:var(--accent);font-size:15px;line-height:1.9}
 .knowledge-note{font-size:14px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:reduce){.topic-open{transition:none}}
+
+.wrongbook-entry{margin:0 0 22px}
+.wrongbook-count{color:var(--accent);font-size:18px;font-weight:650}
+.wrongbook-help{font-size:13px;line-height:1.8;margin:0 0 18px}
+.wrongbook-empty{text-align:center;padding:28px 18px}
+.wrongbook-empty h2{font-size:18px}
+.wrongbook-empty-icon{margin:0 auto 12px;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:23px}
+.wrongbook-notice{min-height:20px;font-size:12px;line-height:20px;color:var(--accent);margin:0 0 8px}
+.study-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:18px 0}
+.study-metrics>div{text-align:center;display:grid;gap:8px}
+.study-metrics strong{font-size:24px;color:var(--accent);font-variant-numeric:tabular-nums}
+.study-metrics span{font-size:11px;color:var(--muted)}
+.study-completion{height:5px;border-radius:8px;background:#e8efed;overflow:hidden}
+.study-completion span{display:block;height:100%;background:var(--accent);border-radius:inherit}
+.study-panel .muted{font-size:12px;margin:12px 0 0}
+.study-help{font-size:11px;line-height:1.7;color:var(--muted);margin:7px 0 0}

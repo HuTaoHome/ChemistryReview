@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const navigation = require('./liquid-navigation.cjs');
 const topics = require('./topic-details.cjs');
+const study = require('./study-features.cjs');
 const root = path.resolve(__dirname, '../app/src/main/assets/web');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const jsPath = html.match(/src="(\/assets\/[^\"]+\.js)"/)[1];
@@ -19,7 +20,6 @@ if (!js.includes('P.name==="settings"?C.jsxs')) {
   js = js.replace(errorReturn, 'return P.name==="settings"?C.jsxs("div",{className:"app",children:[C.jsx(mo,{}),'
     + settingsView + ']}):m?C.jsxs("div",{className:"app"');
 }
-
 const start = js.indexOf('function mo(){');
 const end = js.indexOf('const c3=', start);
 if (start < 0 || end < 0) throw new Error('Website footer adapter changed.');
@@ -43,10 +43,12 @@ js = js.slice(0, aboutStart) + 'C.jsxs("div",{className:"owner-box",children:[C.
 const labelsStart = js.indexOf('const Ji=');
 const labelsEnd = js.indexOf('function on(', labelsStart);
 if (labelsStart >= 0 && labelsEnd >= 0) js = js.slice(0, labelsStart) + js.slice(labelsEnd);
+js = study.apply(js);
 fs.writeFileSync(path.join(root, jsPath), js);
+if (!html.includes('/offline/study-state.js')) fs.writeFileSync(path.join(root, 'index.html'), html.replace('<script src="/offline/provider.js">', '<script src="/offline/study-state.js"></script><script src="/offline/provider.js">'));
 let css = fs.readFileSync(path.join(root, cssPath), 'utf8');
 css = css.replace(/[^{}]*\.watermark[^{}]*\{[^}]*\}/g, '');
 css = css.replace(/\/\* HuTao branding \*\/[\s\S]*$/, '');
-css += '\n/* HuTao branding */\n' + navigation.css + topics.css;
+css += '\n/* HuTao branding */\n' + navigation.css + topics.css + study.css;
 fs.writeFileSync(path.join(root, cssPath), css);
 console.log('Applied HuTao footer and about page.');

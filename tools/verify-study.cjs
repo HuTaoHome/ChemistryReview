@@ -1,0 +1,101 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+const model = require('../app/src/main/assets/web/offline/study-state.js');
+const root = path.resolve(__dirname, '../app/src/main/assets/web');
+const output = path.resolve(__dirname, '../.build/verification');
+const snapshot = JSON.parse(fs.readFileSync(path.join(root, 'offline/data.json'), 'utf8').replace(/^\uFEFF/, ''));
+function add(state, rating, origin = 'review', mode = 'card', correct = null) {
+  return model.record(state, { id: 'xz01', rating, origin, mode, correct, ts: Date.now() }, { reps: 1 });
+}
+(async () => {
+  let state = add(model.normalize(), 'again');
+  state = add(state, 'hard'); assert.deepEqual(state.wrongIds, ['xz01']);
+  state = add(state, 'good'); assert.deepEqual(state.wrongIds, ['xz01']);
+  state = add(state, 'good', 'wrongbook'); assert.deepEqual(state.wrongIds, []);
+  state = add(state, 'hard', 'wrongbook', 'blank', true);
+  assert.deepEqual(state.wrongIds, ['xz01']); assert.deepEqual(state.scored, { attempts: 1, correct: 1 });
+  state = add(state, 'good', 'wrongbook', 'choice', false);
+  assert.deepEqual(state.wrongIds, []); assert.deepEqual(state.scored, { attempts: 2, correct: 1 });
+  assert.deepEqual(model.normalize(JSON.parse(JSON.stringify(state))), state);
+  assert.deepEqual(model.normalize({ history: [{ id: 'old', rating: 'hard' }] }).wrongIds, ['old']);
+  assert.equal(model.normalize({ history: [{ id: 'old', rating: 'good', correct: true }] }).scored.attempts, 0);
+  assert.equal(model.normalize().answerCount, 0);
+  console.log('PASS: collection, deduplication, removal rules, migration, counters and JSON round-trip.');
+
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
+    const errors = [];
+    await context.addInitScript(() => { window.NativeFiles = { saveJson: (filename, json) => { window.savedExport = { filename, json }; } }; });
+    await context.route('**/*', route => {
+      const url = new URL(route.request().url());
+      const file = path.join(root, url.pathname === '/' ? 'index.html' : url.pathname);
+      if (url.hostname !== 'chem-review-hh57.pages.dev' || !file.startsWith(root) || !fs.existsSync(file)) return route.abort();
+      return route.fulfill({ path: file });
+    });
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('chem-review-v1')));
+    async function rate(rating) {
+      await page.getByRole('button', { name: '显示答案', exact: true }).click();
+      await page.getByRole('button', { name: rating, exact: true }).click();
+    }
+    await context.setOffline(true);
+    await page.goto('https://chem-review-hh57.pages.dev/?dataSource=local');
+    await page.getByRole('button', { name: /错题本/ }).click();
+    await page.getByRole('heading', { name: '错题本是空的' }).waitFor();
+    await page.getByRole('button', { name: '返回主页', exact: true }).click();
+    await page.getByRole('button', { name: '开始复习', exact: true }).click();
+    await rate('忘了'); await rate('模糊');
+    await page.getByRole('button', { name: '退出', exact: true }).click();
+    assert.equal((await saved()).wrongIds.length, 2);
+    await page.getByRole('button', { name: /错题本/ }).click();
+    await page.locator('.topic-open').nth(1).waitFor();
+    await page.screenshot({ path: path.join(output, 'wrongbook-list.png'), fullPage: true });
+    await page.getByRole('button', { name: '重答错题', exact: true }).click();
+    await rate('模糊'); await rate('忘了');
+    await page.getByRole('heading', { name: '本组错题重答完成' }).waitFor();
+    assert.equal((await saved()).wrongIds.length, 2);
+    await page.getByRole('button', { name: '返回错题本', exact: true }).last().click();
+    const before = await saved();
+    const firstId = snapshot.index.cards.find(card => before.wrongIds.includes(card.id)).id;
+    const full = snapshot.cards.find(card => card.id === firstId);
+    await page.locator('.topic-open').first().click();
+    await page.getByRole('tab', { name: '填空', exact: true }).click();
+    for (let i = 0; i < full.answers.length; i++) await page.locator('.blank-input').nth(i).fill(full.answers[i]);
+    await page.getByRole('button', { name: '提交', exact: true }).click();
+    await page.getByRole('button', { name: '记得', exact: true }).click();
+    await page.getByRole('heading', { name: '本组错题重答完成' }).waitFor();
+    assert.equal((await saved()).wrongIds.length, 1);
+    assert.deepEqual((await saved()).scored, { attempts: 1, correct: 1 });
+    await page.getByRole('button', { name: '返回错题本', exact: true }).last().click();
+    await page.reload();
+    await page.locator('.topic-open').first().waitFor();
+    assert.equal(await page.locator('.topic-open').count(), 1);
+    await page.getByRole('button', { name: '返回主页', exact: true }).click();
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    const panel = page.getByRole('region', { name: '学习进度' });
+    await panel.waitFor();
+    assert.equal(await panel.locator('.study-metrics strong').nth(0).innerText(), '2');
+    assert.equal(await panel.locator('.study-metrics strong').nth(1).innerText(), '5');
+    assert.equal(await panel.locator('.study-metrics strong').nth(2).innerText(), '100%');
+    await page.screenshot({ path: path.join(output, 'study-progress.png'), fullPage: true });
+    await page.getByRole('button', { name: '导出进度（JSON）', exact: true }).click();
+    await page.waitForFunction(() => !!window.savedExport);
+    const exported = await page.evaluate(() => JSON.parse(window.savedExport.json));
+    assert.equal(exported.wrongIds.length, 1); assert.equal(exported.answerCount, 5);
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: '清空进度', exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('chem-review-v1')).answerCount === 0);
+    assert.deepEqual((await saved()).wrongIds, []);
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('input[type=file]').first().setInputFiles({ name: 'progress.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(exported)) });
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('chem-review-v1')).answerCount === 5);
+    assert.equal((await saved()).wrongIds.length, 1);
+    assert.deepEqual(errors, []);
+    console.log('PASS: offline wrongbook review, forgotten/hazy retention, remembered removal, objective accuracy, reload, reset and JSON import/export.');
+    await context.close();
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
