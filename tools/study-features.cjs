@@ -104,7 +104,16 @@ module.exports.css = `
 .study-help{font-size:11px;line-height:1.7;color:var(--muted);margin:7px 0 0}
 `;
 
+module.exports.applyImportGuard = function (js) {
+  const original = "if(!Q||typeof Q!=\"object\"||!Q.progress)throw new Error(\"格式不对\");p(Q),alert(\"导入成功\")";
+  const guarded = "if(!Q||!Q.progress||typeof Q.progress!==\"object\"||Array.isArray(Q.progress))throw new Error(\"格式不对\");if((Object.keys(i.progress).length||i.answerCount||i.wrongIds.length||i.scored.attempts)&&!confirm(\"导入会覆盖当前设备的复习进度、错题本和作答统计。建议先导出当前进度。继续导入？\"))return;p(Q),alert(\"导入成功\")";
+  if (js.includes(guarded)) return js;
+  if (js.split(original).length !== 2) throw new Error("Study progress import changed.");
+  return js.replace(original, guarded);
+};
+
 module.exports.apply = function (js) {
+  js = module.exports.applyImportGuard(js);
   js = js.replace(/\/\* HuTao study components \*\/[\s\S]*?\/\* end HuTao study components \*\//, '');
   const hookStart = js.indexOf('function qo('), hookEnd = js.indexOf('function q4(', hookStart);
   if (hookStart < 0 || hookEnd < 0) throw new Error('Study state hook changed.');
