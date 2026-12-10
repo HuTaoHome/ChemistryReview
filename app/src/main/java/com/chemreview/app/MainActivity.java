@@ -34,7 +34,6 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
-import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -42,7 +41,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
-/** Bundled UI with explicit website/local data providers sharing one progress store. */
+/** Bundled UI with mini-program and local data sharing one progress store. */
 public class MainActivity extends Activity {
     private static final String HOST = "chem-review-hh57.pages.dev";
     private static final String HOME = "https://" + HOST + "/";
@@ -54,9 +53,9 @@ public class MainActivity extends Activity {
     private ProgressBar progress;
     private LinearLayout errorPanel;
     private TextView sourceDetail;
-    private Button websiteButton, localButton;
-    private boolean localMode;
-    private String snapshotLabel = "内置题库 · 无需联网";
+    private Button miniButton, localButton;
+    private boolean miniMode;
+    private String dataStatus = "loading";
     private SharedPreferences preferences;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingExport;
@@ -64,13 +63,9 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         preferences = getSharedPreferences("chemistry", MODE_PRIVATE);
-        localMode = preferences.getBoolean("local_data", true);
+        miniMode = !"local".equals(preferences.getString("data_source",
+                preferences.getBoolean("local_data", false) ? "local" : "mini"));
         if (state != null) pendingExport = state.getString("pending_export");
-        try (InputStream stream = getAssets().open("web/offline/data.json")) {
-            JSONObject snapshot = new JSONObject(readText(stream));
-            snapshotLabel = snapshot.getJSONArray("cards").length() + " 个知识点 · "
-                    + snapshot.getString("capturedAt").substring(0, 10) + " 快照 · 无需联网";
-        } catch (Exception ignored) { /* An unavailable snapshot is handled by the UI. */ }
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(PAPER);
@@ -137,9 +132,16 @@ public class MainActivity extends Activity {
         segments.setGravity(Gravity.CENTER_VERTICAL);
         segments.setPadding(dp(4), dp(4), dp(4), dp(4));
         segments.setBackground(rounded(Color.rgb(229, 237, 235), 24));
-        websiteButton = sourceButton("网站", false);
+        miniButton = button("小程序", this::switchMiniSource);
+        miniButton.setMinWidth(0);
+        miniButton.setMinimumWidth(0);
+        miniButton.setPadding(dp(4), 0, dp(4), 0);
+        miniButton.setSingleLine(true);
+        miniButton.setStateListAnimator(null);
+
         localButton = sourceButton("本地", true);
-        segments.addView(websiteButton, new LinearLayout.LayoutParams(0, -1, 1));
+        segments.addView(miniButton, new LinearLayout.LayoutParams(0, -1, 1));
+
         LinearLayout.LayoutParams localParams = new LinearLayout.LayoutParams(0, -1, 1);
         localParams.leftMargin = dp(4);
         segments.addView(localButton, localParams);
@@ -170,8 +172,8 @@ public class MainActivity extends Activity {
     }
 
     private void updateSourceBar() {
-        for (Button button : new Button[]{websiteButton, localButton}) {
-            boolean selected = (button == localButton) == localMode;
+        for (Button button : new Button[]{miniButton, localButton}) {
+            boolean selected = (button == miniButton) == miniMode;
             button.setSelected(selected);
             button.setTextColor(selected ? Color.WHITE : TEAL);
             button.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
@@ -179,29 +181,43 @@ public class MainActivity extends Activity {
             button.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(selected ? 0x33FFFFFF : 0x180F766E),
                     rounded(selected ? TEAL : Color.TRANSPARENT, 20), rounded(Color.WHITE, 20)));
-            button.setContentDescription((button == localButton ? "本地数据" : "网站数据")
+            button.setContentDescription((button == miniButton ? "小程序题库" : "本地题库")
                     + (selected ? "，当前已选" : "，点击切换"));
         }
-        sourceDetail.setText(localMode ? "内置题库 · 离线可用" : "网站题库 · 联网获取");
-        String detail = localMode ? snapshotLabel : "联网读取网站最新题库，断网时可切换本地数据";
+        int cachedCount = preferences.getInt("downloaded_count", 0);
+        String downloadedAt = preferences.getString("downloaded_at", "");
+        String time = downloadedAt.length() >= 10 ? downloadedAt.substring(0, 10) : "";
+        if (miniMode) {
+            sourceDetail.setText("error".equals(dataStatus) ? "题库读取失败" : "基础 + 进阶 · 离线可用");
+            String miniDetail = "小程序内置题库：基础 156 张、进阶 219 张，共 375 张；来源：B站 Lnt1c，2026-12-05。无需联网。";
+            sourceDetail.setContentDescription(miniDetail);
+            if (Build.VERSION.SDK_INT >= 26) sourceDetail.setTooltipText(miniDetail);
+            return;
+        }
+        String brief = "error".equals(dataStatus) ? "本地题库读取失败"
+                : "loading".equals(dataStatus) ? "正在读取小程序题库…"
+                : cachedCount + " 个知识点 · 离线可用";
+        sourceDetail.setText(brief);
+        String detail = "本地题库来自化学卡包小程序，首次使用自动保存完整题库，之后离线读取。保存于 " + time;
         sourceDetail.setContentDescription(detail);
         if (Build.VERSION.SDK_INT >= 26) sourceDetail.setTooltipText(detail);
     }
 
-    private String sourceUrl() { return HOME + "?dataSource=" + (localMode ? "local" : "website"); }
+    private String sourceUrl() { return HOME + "?dataSource=" + (miniMode ? "mini" : "local"); }
+    private void switchMiniSource() { switchSource(false); }
     private void switchSource(boolean useLocal) {
-        if (localMode == useLocal) return;
-        localMode = useLocal;
-        preferences.edit().putBoolean("local_data", localMode).apply();
+        if (miniMode == !useLocal) return;
+        miniMode = !useLocal;
+        dataStatus = "loading";
+        preferences.edit().putBoolean("local_data", useLocal).putString("data_source", useLocal ? "local" : "mini").apply();
         updateSourceBar();
         openSource(null);
-        Toast.makeText(this, "已切换到" + (localMode ? "本地数据" : "网站数据") + "，已记录的复习进度保留", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "已切换到" + (miniMode ? "小程序题库" : "本地题库") + "，复习进度保留", Toast.LENGTH_SHORT).show();
     }
 
     private void openSource(String hash) {
         closeWebView();
         content.removeAllViews();
-        final boolean useLocal = localMode;
         webView = new WebView(this);
         webView.setBackgroundColor(PAPER);
         WebSettings settings = webView.getSettings();
@@ -210,7 +226,8 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true); // User-selected JSON documents from the system picker.
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setBlockNetworkLoads(useLocal);
+        // Both sources use mini-program data; the local source persists a separate copy.
+        settings.setBlockNetworkLoads(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         webView.addJavascriptInterface(new JsonFiles(), "NativeFiles");
         webView.setWebViewClient(new WebViewClient() {
@@ -222,7 +239,6 @@ public class MainActivity extends Activity {
                     if (path != null && !path.contains("..") && (path.startsWith("/assets/") || path.startsWith("/offline/"))) {
                         return asset(path.substring(1));
                     }
-                    if (!useLocal && path != null && (path.startsWith("/api/") || "/api-data.js".equals(path))) return null;
                 }
                 return unavailable();
             }
@@ -276,7 +292,7 @@ public class MainActivity extends Activity {
         detail.setGravity(Gravity.CENTER);
         errorPanel.addView(detail);
         errorPanel.addView(button("重新加载", () -> openSource(null)));
-        if (!localMode) errorPanel.addView(button("使用本地数据", () -> switchSource(true)));
+        if (miniMode) errorPanel.addView(button("使用本地数据", () -> switchSource(true)));
         errorPanel.setVisibility(View.GONE);
         content.addView(errorPanel, new FrameLayout.LayoutParams(-1, -1));
         webView.loadUrl(sourceUrl() + (hash == null || hash.isEmpty() ? "" : "#" + hash));
@@ -311,14 +327,18 @@ public class MainActivity extends Activity {
         button.setOnClickListener(view -> action.run()); return button;
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    private static String readText(InputStream stream) throws IOException {
-        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-        byte[] chunk = new byte[8192]; int length;
-        while ((length = stream.read(chunk)) != -1) buffer.write(chunk, 0, length);
-        return buffer.toString("UTF-8");
-    }
-
     public class JsonFiles {
+        @JavascriptInterface public void setDataStatus(String status, int count, String downloadedAt) {
+            if (!("loading".equals(status) || "ready".equals(status) || "error".equals(status)) || count < 0 || count > 10000) return;
+            String date = downloadedAt == null ? "" : downloadedAt;
+            if (date.length() > 40) return;
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                dataStatus = status;
+                if (!miniMode) preferences.edit().putInt("downloaded_count", count).putString("downloaded_at", date).apply();
+                updateSourceBar();
+            });
+        }
         @JavascriptInterface public void saveJson(String filename, String json) {
             if (json == null || json.length() > 2_000_000) return;
             try { new org.json.JSONTokener(json).nextValue(); } catch (Exception ignored) { return; }

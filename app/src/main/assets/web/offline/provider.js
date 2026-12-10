@@ -8,7 +8,7 @@
     const review = new Map(snapshot.reviewCards.map(card => [card.id, card]));
     function get(map, id) {
       const card = map.get(id);
-      if (!card) throw new Error('本地题库没有这张卡，请切换到网站数据。');
+      if (!card) throw new Error('当前题库没有这张卡，请切换到小程序题库。');
       return card;
     }
     return {
@@ -28,91 +28,70 @@
     };
   }
 
-  function createProvider(website, matches) {
-    if (new URLSearchParams(root.location.search).get('dataSource') === 'local') {
-      let pending;
-      function local() {
-        return pending || (pending = fetch('/offline/data.json', { cache: 'no-store' })
-          .then(response => { if (!response.ok) throw new Error('本地题库读取失败'); return response.json(); })
-          .then(snapshot => createLocalProvider(snapshot, matches))
-          .catch(error => { pending = null; throw error; }));
-      }
-      return Object.fromEntries(['index', 'cards', 'card', 'check'].map(name => [name,
-        async (...args) => (await local())[name](...args)]));
+  function createProvider(_unused, matches) {
+    const local = new URLSearchParams(root.location.search).get('dataSource') === 'local';
+    const source = 'wechat:wx2424e342686e1ba3';
+    let prepared, cached;
+    function report(status, bank = cached) {
+      if (root.NativeFiles?.setDataStatus) root.NativeFiles.setDataStatus(status, bank?.cards.length || 0, bank?.downloadedAt || '');
     }
-    let staticProvider;
-    function fromStaticWebsite() {
-      return staticProvider || (staticProvider = (async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 20000);
-        try {
-          const response = await fetch('/api-data.js', { cache: 'no-store', signal: controller.signal });
-          if (!response.ok) throw new Error('网站静态题库读取失败');
-          const source = await response.text();
-          const data = parseWebsiteData(source);
-          return createLocalProvider(websiteSnapshot(data), matches);
-        } finally { clearTimeout(timer); }
-      })().catch(error => { staticProvider = null; throw error; }));
-    }
-    async function staticRequest(path, body = {}) {
-      const provider = await fromStaticWebsite();
-      if (path === 'index') return provider.index();
-      if (path === 'cards') return { cards: await provider.cards(body.ids) };
-      if (path === 'card') return { card: await provider.card(body.id) };
-      if (path === 'check') return provider.check(body.id, body);
-      throw new Error('未知题库请求');
-    }
-    async function request(path, body) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20000);
-      try {
-        if (staticProvider) return await staticRequest(path, body);
-        const response = await fetch('/api/' + path, {
-          method: body ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal,
-          headers: body ? { 'content-type': 'application/json' } : undefined,
-          body: body ? JSON.stringify(body) : undefined
-        });
-        // Pages may return the site HTML with status 200 after removing server APIs.
-        if (response.status === 404 || response.status === 405
-            || !(response.headers.get('content-type') || '').includes('application/json')) {
-          return await staticRequest(path, body);
+    function prepare() {
+      return prepared || (prepared = (async () => {
+        report('loading');
+        if (local) {
+          try { cached = validateBank(await root.ChemCache.load()); } catch { cached = null; }
+          // Old website downloads must never become the local mini-program bank.
+          if (cached?.source === source) { report('ready'); return createLocalProvider(cached, matches); }
         }
-        const value = await response.json();
-        if (!response.ok) throw new Error(value.error || '网站数据读取失败');
-        if (path === 'index' && !Array.isArray(value.cards)) throw new Error('网站题库格式错误');
-        return value;
-      } catch (error) {
-        throw new Error((error.name === 'AbortError' ? '网站连接超时' : '无法读取网站数据') + '，可在顶部切换到本地数据继续复习。');
-      } finally { clearTimeout(timer); }
+        const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 20000);
+        let response;
+        try { response = await fetch('/offline/miniprogram-bank.json', { cache: 'no-store', signal: controller.signal }); }
+        finally { clearTimeout(timer); }
+        if (!response.ok) throw new Error('小程序题库读取失败，请重试。');
+        const data = validateWebsiteData(await response.json());
+        const bank = validateBank({ ...websiteSnapshot(data), source, downloadedAt: new Date().toISOString() });
+        if (local) {
+          try { await root.ChemCache.save(bank); }
+          catch { throw new Error('无法保存小程序题库，请检查本地存储后重试。'); }
+        }
+        cached = bank;
+        report('ready');
+        return createLocalProvider(bank, matches);
+      })().catch(error => { report('error'); prepared = null; throw error; }));
     }
-    return {
-      index: () => request('index'),
-      cards: async ids => (await request('cards', { ids })).cards,
-      card: async id => (await request('card', { id })).card,
-      check: (id, input = {}) => request('check', { id, ...input })
-    };
+    return Object.fromEntries(['index', 'cards', 'card', 'check'].map(name => [name, async (...args) => (await prepare())[name](...args)]));
   }
 
-  function parseWebsiteData(source) {
-    // Parse the JSON assignment only. Never execute scripts downloaded from the website.
-    if (source.length > 5_000_000) throw new Error('网站题库过大');
-    const assignment = source.replace(/^\s*\/\*[\s\S]*?\*\/\s*/, '').trim();
-    const match = assignment.match(/^window\.__CRN_API_DATA__\s*=\s*(\{[\s\S]*\})\s*;?\s*$/);
-    if (!match) throw new Error('网站题库格式已变更');
-    const data = JSON.parse(match[1]);
+  function validateBank(bank) {
+    if (!bank || !bank.index || !Array.isArray(bank.index.cards) || !Array.isArray(bank.reviewCards)) throw new Error('本地题库不完整');
+    validateWebsiteData({ cards: bank.cards });
+    const ids = bank.cards.map(card => card.id), wanted = new Set(ids);
+    if (wanted.size !== ids.length || bank.index.cards.length !== ids.length || bank.reviewCards.length !== ids.length) throw new Error('题库下载不完整');
+    for (const group of [bank.index.cards, bank.reviewCards]) {
+      const seen = new Set();
+      for (const card of group) {
+        if (!wanted.has(card.id) || seen.has(card.id)) throw new Error('题库下载不完整');
+        seen.add(card.id);
+      }
+    }
+    if (bank.reviewCards.some(card => typeof card.prompt !== 'string' || !Array.isArray(card.lens))) throw new Error('题库题目不完整');
+    return bank;
+  }
+
+  function validateWebsiteData(data) {
     if (!Array.isArray(data.cards) || !data.cards.length || data.cards.length > 10000
         || data.cards.some(card => typeof card.id !== 'string' || typeof card.prompt !== 'string'
           || !Array.isArray(card.answers) || !card.answers.length || card.answers.some(answer => typeof answer !== 'string')
           || !Array.isArray(card.part) || typeof card.topic !== 'string'
           || (card.accept != null && (!Array.isArray(card.accept) || card.accept.some(group => !Array.isArray(group) || group.some(value => typeof value !== 'string')))))) {
-      throw new Error('网站题库不完整');
+      throw new Error('小程序题库不完整');
     }
     return data;
   }
 
   function websiteSnapshot(data) {
     const summaries = data.cards.map(card => ({
-      id: card.id, topic: card.topic, part: card.part, importance: card.importance || 1,
+      id: card.id, topic: card.topic, part: card.part, track: card.track || 'adv', importance: card.importance || 1,
       blanks: (card.prompt.match(/_{2,}/g) || []).length,
       preview: card.preview || card.prompt.slice(0, 36)
     }));
@@ -125,7 +104,7 @@
     };
   }
 
-  root.ChemData = { createProvider, createLocalProvider, parseWebsiteData, websiteSnapshot };
+  root.ChemData = { createProvider, createLocalProvider, websiteSnapshot, validateBank };
   // The original UI exports JSON through detached blob links; hand these to Android's save picker.
   if (root.NativeFiles && root.HTMLAnchorElement) {
     const originalClick = HTMLAnchorElement.prototype.click;

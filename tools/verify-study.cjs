@@ -4,8 +4,9 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const model = require('../app/src/main/assets/web/offline/study-state.js');
 const root = path.resolve(__dirname, '../app/src/main/assets/web');
+const { websiteSnapshot } = require('../app/src/main/assets/web/offline/provider.js');
+const snapshot = websiteSnapshot(JSON.parse(fs.readFileSync(path.join(root, 'offline/miniprogram-bank.json'))));
 const output = path.resolve(__dirname, '../.build/verification');
-const snapshot = JSON.parse(fs.readFileSync(path.join(root, 'offline/data.json'), 'utf8').replace(/^\uFEFF/, ''));
 function add(state, rating, origin = 'review', mode = 'card', correct = null) {
   return model.record(state, { id: 'xz01', rating, origin, mode, correct, ts: Date.now() }, { reps: 1 });
 }
@@ -31,6 +32,7 @@ function add(state, rating, origin = 'review', mode = 'card', correct = null) {
     await context.addInitScript(() => { window.NativeFiles = { saveJson: (filename, json) => { window.savedExport = { filename, json }; } }; });
     await context.route('**/*', route => {
       const url = new URL(route.request().url());
+
       const file = path.join(root, url.pathname === '/' ? 'index.html' : url.pathname);
       if (url.hostname !== 'chem-review-hh57.pages.dev' || !file.startsWith(root) || !fs.existsSync(file)) return route.abort();
       return route.fulfill({ path: file });
@@ -42,8 +44,10 @@ function add(state, rating, origin = 'review', mode = 'card', correct = null) {
       await page.getByRole('button', { name: '显示答案', exact: true }).click();
       await page.getByRole('button', { name: rating, exact: true }).click();
     }
-    await context.setOffline(true);
     await page.goto('https://chem-review-hh57.pages.dev/?dataSource=local');
+    await page.getByRole('heading', { name: '化学复习', exact: true }).waitFor();
+
+    await context.setOffline(true);
     await page.getByRole('button', { name: /错题本/ }).click();
     await page.getByRole('heading', { name: '错题本是空的' }).waitFor();
     await page.getByRole('button', { name: '返回主页', exact: true }).click();

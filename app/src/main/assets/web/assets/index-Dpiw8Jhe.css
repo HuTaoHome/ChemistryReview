@@ -7,6 +7,10 @@
 
 
 
+
+
+
+
 /* HuTao branding */
 
 .app{padding-bottom:128px}
@@ -56,3 +60,8 @@
 .study-completion span{display:block;height:100%;background:var(--accent);border-radius:inherit}
 .study-panel .muted{font-size:12px;margin:12px 0 0}
 .study-help{font-size:11px;line-height:1.7;color:var(--muted);margin:7px 0 0}
+
+.track-switch{display:flex;gap:4px;padding:4px;background:#e6eeec;border-radius:14px;margin:0 0 16px}
+.track-switch button{flex:1;border:0;background:transparent;color:var(--muted);padding:12px;border-radius:10px;font:inherit;cursor:pointer}
+.track-switch button[aria-pressed="true"]{background:var(--panel,#fff);color:var(--accent);font-weight:650;box-shadow:0 2px 7px #183b3510}
+.track-switch button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
